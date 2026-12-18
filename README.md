@@ -101,7 +101,7 @@ Common Windows-specific cause: if Git for Windows was installed without the "Git
 
 Open Brain Sync settings and click **Connect your organization** under "Organization" — this opens `brain-provisioning`'s hosted `/auth/login` in your system browser, you sign in with your organization's Microsoft account, and the browser redirects to `obsidian://brain-sync?session=...`, which Obsidian hands straight back to the plugin. From there the plugin mints and refreshes its own git token automatically (`resolveCredentials()` in `main.ts`) — nothing else to configure. **Sign out** (same settings section) clears the session and any cached token; manual fields underneath, if set, take back over immediately with no extra steps.
 
-This talks to `brain-provisioning`'s real deployment by default (`https://brain.brolli.ai`) — only override "Provisioning service URL" under "For developers" if you're testing against a local instance.
+This talks to `brain-provisioning`'s live deployment by default (`https://devbrain.brolli.ai`). The former production deployment (`brain.brolli.ai`) is retired (2026-12-18); from 0.0.10 a saved "Production" setting moves to devbrain, and you sign in once more. Only choose "Custom URL…" under "For developers" if you're testing against a local instance.
 
 ## Getting a token (manual fallback)
 

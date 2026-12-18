@@ -9,6 +9,7 @@ import {
 import { GitManager, type RemoteCredentials, type SyncStatus } from "./gitManager";
 import { mintSyncToken, fetchMe, provisionTenant, joinTenant, SsoAuthError, type ProvisionResult } from "./sso";
 import { ProvisionOrgModal } from "./onboarding";
+import { DEFAULT_SSO_ENVIRONMENT, clearSsoSession, migrateSettings, resolveProvisioningBaseUrl, type SsoEnvironment } from "./provisioning";
 
 interface BrainSyncSettings {
 	// Phase 1 (no SSO): manually issued token + remote URL. Still fully
@@ -28,11 +29,10 @@ interface BrainSyncSettings {
 	authorName: string;
 	authorEmail: string;
 
-	// Phase 2: which brain-provisioning deployment to talk to. Not
-	// user-facing (see the "For developers" settings section) — real
-	// end-users always stay on "production". "custom" is the escape hatch
-	// for anything else (a local dev instance, a future staging env),
-	// using provisioningBaseUrlOverride instead of a hardcoded URL.
+	// Phase 2: which brain-provisioning deployment to talk to — see
+	// provisioning.ts. Real end-users stay on the default (devbrain, the only
+	// live deployment since 2026-12-18). "custom" is the escape hatch for a
+	// local instance, using provisioningBaseUrlOverride.
 	ssoEnvironment: SsoEnvironment;
 	provisioningBaseUrlOverride: string;
 	/**
@@ -53,20 +53,6 @@ interface BrainSyncSettings {
 	ssoCachedRepoFullName: string | null;
 }
 
-type SsoEnvironment = "production" | "development" | "custom";
-
-/** The two real, known brain-provisioning deployments. "custom" isn't listed here — it reads provisioningBaseUrlOverride instead, see resolveProvisioningBaseUrl(). */
-const PROVISIONING_URLS: Record<Exclude<SsoEnvironment, "custom">, string> = {
-	production: "https://brain.brolli.ai",
-	development: "https://devbrain.brolli.ai",
-};
-
-function resolveProvisioningBaseUrl(s: BrainSyncSettings): string {
-	if (s.ssoEnvironment === "custom") {
-		return s.provisioningBaseUrlOverride.trim() || PROVISIONING_URLS.production;
-	}
-	return PROVISIONING_URLS[s.ssoEnvironment];
-}
 
 /** Human text for every tenant_status GET /me can return — used both in Notices and the settings UI, so they never drift apart into two different descriptions of the same state. */
 function describeTenantStatus(status: string): string {
@@ -99,7 +85,7 @@ const DEFAULT_SETTINGS: BrainSyncSettings = {
 	authorName: "",
 	authorEmail: "",
 
-	ssoEnvironment: "production",
+	ssoEnvironment: DEFAULT_SSO_ENVIRONMENT,
 	provisioningBaseUrlOverride: "",
 	ssoSessionToken: null,
 	ssoTenantStatus: null,
@@ -162,14 +148,8 @@ export default class BrainSyncPlugin extends Plugin {
 			return;
 		}
 
+		clearSsoSession(this.settings);
 		this.settings.ssoSessionToken = session;
-		this.settings.ssoTenantStatus = null;
-		this.settings.ssoTenantId = null;
-		this.settings.ssoTenantDisplayName = null;
-		this.settings.ssoCachedGitToken = null;
-		this.settings.ssoCachedGitTokenExpiresAt = null;
-		this.settings.ssoCachedRemoteUrl = null;
-		this.settings.ssoCachedRepoFullName = null;
 		await this.saveSettings();
 
 		await this.checkOrganizationStatus(session, { promptToProvision: true });
@@ -388,6 +368,13 @@ export default class BrainSyncPlugin extends Plugin {
 
 	async loadSettings() {
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+		const migration = migrateSettings(this.settings);
+		if (migration.changed) {
+			await this.saveSettings();
+			if (migration.clearedSession) {
+				new Notice("Brain Sync: the sign-in service changed. Connect your organization again in Brain Sync settings.");
+			}
+		}
 	}
 
 	async saveSettings() {
@@ -645,12 +632,11 @@ class BrainSyncSettingTab extends PluginSettingTab {
 				.setName("Provisioning environment")
 				.setDesc(
 					`Where "Connect your organization" above and background token refresh talk to. Currently: ${resolveProvisioningBaseUrl(s)}. ` +
-						'Only change this off "Production" for testing — normal use never needs to touch it.'
+						'Only change this to "Custom URL" for testing — normal use never needs to touch it.'
 				)
 				.addDropdown((dropdown) =>
 					dropdown
-						.addOption("production", "Production (brain.brolli.ai)")
-						.addOption("development", "Development (devbrain.brolli.ai)")
+						.addOption("development", "Knowello (devbrain.brolli.ai)")
 						.addOption("custom", "Custom URL…")
 						.setValue(s.ssoEnvironment)
 						.onChange(async (value) => {
@@ -700,14 +686,7 @@ class BrainSyncSettingTab extends PluginSettingTab {
 		}
 
 		const signOut = async () => {
-			s.ssoSessionToken = null;
-			s.ssoTenantStatus = null;
-			s.ssoTenantId = null;
-			s.ssoTenantDisplayName = null;
-			s.ssoCachedGitToken = null;
-			s.ssoCachedGitTokenExpiresAt = null;
-			s.ssoCachedRemoteUrl = null;
-			s.ssoCachedRepoFullName = null;
+			clearSsoSession(s);
 			await this.plugin.saveSettings();
 			this.display();
 		};
